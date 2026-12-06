@@ -1,4 +1,4 @@
-GitHub repository URL: `<replace with the actual repository URL>`
+GitHub repository URL: (https://github.com/Mashrafi24/Spring-Boot-assessment)
 
 # Spring Boot Cognitive Skills Assessment
 
