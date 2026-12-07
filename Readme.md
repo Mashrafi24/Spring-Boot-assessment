@@ -1,15 +1,31 @@
-GitHub repository URL: (https://github.com/Mashrafi24/Spring-Boot-assessment)
+**GitHub repository URL** [Mashrafi24/Spring-Boot-assessment](https://github.com/Mashrafi24/Spring-Boot-assessment)
 
 # Spring Boot Cognitive Skills Assessment
 
-These are separate Java 17 examples based on the `springbasic` tutorial. They use Jakarta imports and build on the domain classes from the questions. Each public class or interface goes in its own file.
+Each answer identifies the problem, explains its effect, and shows the corrected Java code. The examples use Java 17 and the Jakarta imports from the `springbasic` tutorial. Each public class or interface goes in its own file.
+
+## Assessment overview
+
+| Question | What goes wrong | Main fix |
+| --- | --- | --- |
+| [Q1. Main class](#q1-framework-basics-and-the-main-class) | Missing import and Boot configuration | Import `SpringApplication`, add `@SpringBootApplication`, and forward `args` |
+| [Q2. Stereotypes](#q2-stereotype-annotations) | Spring cannot inject the repository | Register it with `@Repository` and mark the service with `@Service` |
+| [Q3. Initialization](#q3-dependency-injection-and-initialization-order) | The constructor reads a field that is still `null` | Use constructor injection or `@PostConstruct` |
+| [Q4. Bean selection](#q4-ambiguous-dependency) | Two beans match one dependency | Choose a default with `@Primary` or select one with `@Qualifier` |
+| [Q5. IoC](#q5-ioc-and-bean-configuration) | The service creates its own connection pool | Inject the managed `DataSource` |
+| [Q6. JPA entity](#q6-jpa-entity-mapping) | The entity has a syntax error and no primary key | Add the semicolon and declare the ID mapping |
+| [Q7. JPA repository](#q7-spring-data-jpa-repository) | The declaration and query signature are incomplete | Use a typed repository interface and supply both query arguments |
+| [Q8. JDBC](#q8-jdbc-security-and-resource-management) | SQL accepts raw input and resources stay open | Bind the parameter and close resources automatically |
+| [Q9. REST controller](#q9-rest-controller-and-request-binding) | The request values and response body are not bound correctly | Use `@RestController`, `@PathVariable`, and `@RequestBody` |
+| [Q10. HTTP responses](#q10-http-semantics-and-error-handling) | A missing product can return `500` and deletion uses `POST` | Return `404` for a missing product and use `DELETE` with `204` on success |
 
 ## Q1. Framework basics and the main class
 
-The code first fails to compile because it is missing the `SpringApplication` import. Once that is fixed, the main class still needs `@SpringBootApplication`. That annotation tells Boot to apply its usual configuration and look for components in `com.example.demo` and its subpackages.
+**Problem.** The `SpringApplication` import and `@SpringBootApplication` annotation are missing. The call also leaves out the `args` from `main`.
 
-The call to `run(DemoApplication.class)` accepts zero command-line arguments. I would pass `args` so an option like `--server.port=9090` actually reaches Spring Boot. [SpringApplication API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/SpringApplication.html)
-The call to `run(DemoApplication.class)` is valid because the varargs parameter accepts zero arguments. Passing `args` forwards options such as `--server.port=9090` to Spring Boot. [SpringApplication API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/SpringApplication.html)
+**Why it fails.** The missing import prevents compilation. The annotation enables Boot's usual configuration and component scanning under `com.example.demo`. The one-argument call is valid because `run` accepts a variable number of arguments. Forwarding `args` lets Boot receive options such as `--server.port=9090`. [SpringApplication API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/SpringApplication.html)
+
+**Corrected code**
 
 ```java
 package com.example.demo;
@@ -27,9 +43,11 @@ public class DemoApplication {
 
 ## Q2. Stereotype annotations
 
-Spring can find `OrderService` because it carries `@Repository`, but `@Service` better describes its job. Startup fails because Spring has no `OrderRepository` bean to inject.
+**Problem.** `OrderService` uses a persistence stereotype, and the concrete `OrderRepository` has no bean registration.
 
-I would put `@Repository` on `OrderRepository` and keep it in a package that Spring scans. A `@Bean` method would also register it. Then `OrderService` can take the repository through its constructor.
+**Why it fails.** Spring can discover `OrderService` through `@Repository`. Startup fails when it cannot find an `OrderRepository` bean to inject. Register the repository in a scanned package and pass it to the service constructor. A `@Bean` method is another way to register it.
+
+**Corrected code**
 
 `OrderService.java`
 
@@ -68,7 +86,15 @@ public class OrderRepository {
 
 ## Q3. Dependency injection and initialization order
 
-When the constructor calls `gateway.init()`, Spring has yet to set the `gateway` field. The field is still `null`, so the call throws a `NullPointerException`. Both fixes need a registered `PaymentGateway` bean.
+**Problem.** The constructor calls `gateway.init()` on a field that Spring injects later.
+
+**Why it fails.** The field is still `null` when the constructor runs, so `init()` throws a `NullPointerException`. Both fixes need a registered `PaymentGateway` bean.
+
+```mermaid
+flowchart LR
+    A["Constructor runs"] --> B["Spring injects the gateway field"]
+    B --> C["Spring calls the @PostConstruct method"]
+```
 
 **Fix 1. Pass the gateway into the constructor.** The constructor can call `init()` as soon as it has the gateway.
 
@@ -107,9 +133,25 @@ public class PaymentService {
 
 ## Q4. Ambiguous dependency
 
-`AlertService` asks for one `Notifier`, but Spring finds two beans that fit. Since it has no rule for choosing between `EmailNotifier` and `SmsNotifier`, startup fails with `NoUniqueBeanDefinitionException`, usually wrapped in `UnsatisfiedDependencyException`.
+**Problem.** `AlertService` asks for one `Notifier`. Both `EmailNotifier` and `SmsNotifier` match.
+
+**Why it fails.** Spring has no rule for choosing a bean, so startup fails with `NoUniqueBeanDefinitionException`, usually wrapped in `UnsatisfiedDependencyException`.
 
 **Fix 1. Pick a default.** Add `@Primary` from `org.springframework.context.annotation` to `EmailNotifier`. Spring will use it when an injection point asks for a `Notifier` without naming one.
+
+```java
+import org.springframework.context.annotation.Primary;
+import org.springframework.stereotype.Component;
+
+@Primary
+@Component
+public class EmailNotifier implements Notifier {
+    @Override
+    public void send(String msg) {
+        // Keep the existing email implementation.
+    }
+}
+```
 
 **Fix 2. Pick a bean for this constructor.** Use `@Qualifier` from `org.springframework.beans.factory.annotation` to ask for the bean named `emailNotifier`.
 
@@ -121,7 +163,11 @@ public AlertService(@Qualifier("emailNotifier") Notifier notifier) {
 
 ## Q5. IoC and bean configuration
 
-`ReportService` calls `new AppConfig().dataSource()` each time `run()` executes. That calls the factory method on an object the service created itself, so every call builds another connection pool. Spring can only share and close the pool it manages. Keep the `@Bean` method and let Spring pass that `DataSource` into the service's constructor.
+**Problem.** `ReportService` calls `new AppConfig().dataSource()` each time `run()` executes.
+
+**Why it fails.** The service calls the factory method on an object it created itself. Each call creates another connection pool outside Spring's lifecycle. Keep the `@Bean` method and inject the managed `DataSource` through the service constructor.
+
+**Corrected code**
 
 ```java
 import javax.sql.DataSource;
@@ -143,10 +189,14 @@ public class ReportService {
 
 ## Q6. JPA entity mapping
 
+**Problems and fixes**
+
 1. Add a semicolon after `private String email` so the class compiles.
 2. Put `@Id` on `id`. JPA needs a primary key to tell one student row from another.
 3. If the database should generate IDs, add `@GeneratedValue`. This example uses `IDENTITY`, which requires an identity column. If the app assigns IDs itself, it has to set one before saving a new student.
 4. Add getters and setters so the rest of the app can read and update the student. With `@Id` on the field, JPA can access the fields directly. The original public constructor with no arguments is valid. The protected one below works too. [Jakarta Persistence specification](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)
+
+**Corrected code**
 
 ```java
 import jakarta.persistence.Column;
@@ -193,9 +243,11 @@ public class Student {
 
 ## Q7. Spring Data JPA repository
 
-Make `StudentRepository` an interface so Spring Data can implement it. `JpaRepository<Student, Long>` tells Spring Data which entity it handles and what type its ID is. Repository scanning can find the interface without `@Repository`.
+**Problem.** The repository is declared as a class, `JpaRepository` is missing the ID type, and the query declares only one argument.
 
-Spring Data reads `findByNameAndAge` as two conditions, so the method needs both arguments. The `Student` class from Q6 also needs an `age` field, such as `private int age;`. If the model only needs names, `findByName(String name)` is enough. [Spring Data JPA query methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
+**Why it fails.** Spring Data creates the implementation of the repository interface. It needs the entity type and ID type. It also reads `findByNameAndAge` as two conditions, so the method needs both arguments and the entity needs both properties. Add `private int age;` to the `Student` class from Q6 to use the example below. [Spring Data JPA query methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
+
+**Corrected code**
 
 ```java
 import java.util.List;
@@ -208,9 +260,13 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
 
 ## Q8. JDBC security and resource management
 
-The first problem is SQL injection. The method pastes `city` straight into the SQL, so input can change the query. A `PreparedStatement` keeps the SQL fixed and passes `city` separately as a value.
+**Problems.** The method puts `city` directly into its SQL string and leaves the connection, statement, and result set open.
 
-The second problem is that the method never closes the connection, statement, or result set. Try-with-resources closes all three, even if the query fails. The code below uses the same `url`, `user`, and `pass` fields.
+**Why it fails.** Input can change the SQL query, and repeated calls can exhaust database resources. A `PreparedStatement` passes `city` as a value. Try-with-resources closes the JDBC objects even if the query fails.
+
+**Corrected code with plain JDBC**
+
+The method uses the same `url`, `user`, and `pass` fields.
 
 ```java
 import java.sql.Connection;
@@ -241,7 +297,9 @@ public List<String> getNames(String city) throws SQLException {
 }
 ```
 
-If the class already has an injected `JdbcTemplate`, the same query can be written as follows. `JdbcTemplate` binds `city` as a parameter and manages the JDBC resources.
+**Alternative with `JdbcTemplate`**
+
+If the class already has an injected `JdbcTemplate`, it can bind `city` and manage the JDBC resources.
 
 ```java
 public List<String> getNames(String city) {
@@ -252,9 +310,11 @@ public List<String> getNames(String city) {
 
 ## Q9. REST controller and request binding
 
-For `GET /api/users/5`, `@PathVariable("id")` tells Spring to take `5` from the URL and use it as `id`. For `POST /api/users`, `@RequestBody` tells Spring to read the JSON body into a `User`.
+**Problem.** The controller uses `@Controller` by itself and leaves off `@PathVariable` and `@RequestBody`.
 
-Use `@RestController` so Spring writes the returned object to the response body. The example receives `UserService` through the constructor and sends `201 Created` when the user is saved. [Spring MVC request mapping](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
+**Why it fails.** Spring needs `@PathVariable("id")` to bind `5` from `GET /api/users/5` and `@RequestBody` to deserialize the JSON sent to `POST /api/users`. `@RestController` tells Spring to write the returned value to the response body. The corrected POST also returns `201 Created` when the user is saved. [Spring MVC request mapping](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
+
+**Corrected code**
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -290,12 +350,22 @@ public class UserController {
 
 ## Q10. HTTP semantics and error handling
 
-1. If the product is missing, `.get()` on the empty `Optional` throws `NoSuchElementException` and can turn a missing product into a `500` response. Return `404 Not Found` for that case.
-2. Use `DELETE /api/products/{id}`. The URL says which product to use and `DELETE` says what to do with it.
-3. The original delete method sends `200 OK` with the text `deleted`. The revised endpoint sends `204 No Content` with an empty body after a successful deletion. It returns `404` if there was no product to delete.
+**Problems and fixes**
+
 1. **Optional handling.** Calling `.get()` on an empty `Optional` throws `NoSuchElementException`, which can produce a `500 Internal Server Error`. Use `orElseThrow()` with a `ResponseStatusException` so a missing product returns `404 Not Found`.
 2. **HTTP method and URI.** Change `POST /api/products/delete/{id}` to `DELETE /api/products/{id}`. The URI identifies the product, and the HTTP method describes the action.
 3. **Response status.** The original handler replies with `200 OK` and the text `deleted`. The corrected endpoint returns `204 No Content` with an empty body after a successful deletion. It returns `404 Not Found` if the product is missing.
+
+```mermaid
+flowchart TD
+    A["Request for /api/products/{id}"] --> B{"Does the product exist?"}
+    B -->|No| C["404 Not Found"]
+    B -->|Yes| D{"Which HTTP method?"}
+    D -->|GET| E["200 OK with the product"]
+    D -->|DELETE| F["Delete the product and return 204 No Content"]
+```
+
+**Corrected code**
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -329,8 +399,6 @@ public class ProductController {
     }
 
     private Product requireProduct(Long id) {
-        return repo.findById(id).orElseThrow(() ->
-            new ResponseStatusException(HttpStatus.NOT_FOUND, "Product " + id + " was not found"));
         return repo.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Product " + id + " was not found"));
